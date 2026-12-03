@@ -1,0 +1,35 @@
+name: Despertador Supabase
+
+# Supabase (plan gratuito) pausa el proyecto tras ~7 días sin actividad.
+# Este flujo registra un "latido" en la base cada 3 días para mantenerlo activo.
+# Necesita UN secret del repo (Settings → Secrets and variables → Actions → New repository secret)
+# con la misma cadena de conexión postgresql://… que usa la app en Streamlit:
+#   SUPABASE_DB_URL  (o DATABASE_URL, o SUPABASE_URL: se usa el primero que exista)
+on:
+  schedule:
+    - cron: '0 12 */3 * *'   # 09:00 hora Argentina, cada 3 días
+  workflow_dispatch:          # botón "Run workflow" para probarlo a mano
+
+jobs:
+  latido:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Registrar latido en la base
+        env:
+          A: ${{ secrets.SUPABASE_DB_URL }}
+          B: ${{ secrets.DATABASE_URL }}
+          C: ${{ secrets.SUPABASE_URL }}
+        run: |
+          DSN="${A:-${B:-$C}}"
+          case "$DSN" in
+            postgres://*|postgresql://*) ;;
+            *) echo "::error::Falta el secret con la conexión a Supabase (SUPABASE_DB_URL, DATABASE_URL o SUPABASE_URL, empezando con postgresql://) en Settings → Secrets and variables → Actions"; exit 1 ;;
+          esac
+          psql "$DSN" -v ON_ERROR_STOP=1 -q <<'SQL'
+          CREATE TABLE IF NOT EXISTS latido_sistema (id INT PRIMARY KEY, ultimo TIMESTAMPTZ NOT NULL);
+          ALTER TABLE latido_sistema ENABLE ROW LEVEL SECURITY;
+          INSERT INTO latido_sistema (id, ultimo) VALUES (1, now())
+            ON CONFLICT (id) DO UPDATE SET ultimo = now();
+          SELECT 'Latido OK: ' || ultimo FROM latido_sistema;
+          SQL
